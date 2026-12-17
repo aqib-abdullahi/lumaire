@@ -1,8 +1,10 @@
 #include <iostream>
+#include <locale>
 #include <string>
 #include <vector>
 
 #include "ProjectorWindow.h"
+#include "WindowManager.h"
 #include <windows.h>
 
 struct Display
@@ -74,56 +76,143 @@ public:
         );
     }
 
-    void printDisplays()
+    void printDisplays() const
     {
         std::wcout << L"Detected displays: "
                    << displays.size()
                    << L"\n\n";
 
-        for (const Display& display : displays)
+        for (size_t i = 0; i < displays.size(); ++i)
         {
-            std::wcout << L"Monitor: "
+            const Display& display = displays[i];
+
+            std::wcout << L"[" << i << L"] Monitor: "
                        << display.name << L"\n";
 
-            std::wcout << L"Resolution: "
+            std::wcout << L"    Resolution: "
                        << display.width << L" x "
                        << display.height << L"\n";
 
-            std::wcout << L"Position: "
+            std::wcout << L"    Position: "
                        << display.x << L", "
                        << display.y << L"\n";
 
-            std::wcout << L"Primary: "
+            std::wcout << L"    Primary: "
                        << (display.isPrimary ? L"YES" : L"NO")
                        << L"\n\n";
         }
     }
 
-    // const Display& getDisplay(size_t index) {
-    //     return displays.at(index);
-    // }
-    void selectDisplay(size_t index) {
-        if (index < displays.size()) {
-            selectedDisplay = index;
-        }
+    bool hasDisplays() const
+    {
+        return !displays.empty();
     }
 
-    const Display& getSelectedDisplay() const {
+    size_t getDisplayCount() const
+    {
+        return displays.size();
+    }
+
+    bool selectDisplay(size_t index)
+    {
+        if (index < displays.size())
+        {
+            selectedDisplay = index;
+            return true;
+        }
+        return false;
+    }
+
+    const Display& getSelectedDisplay() const
+    {
         return displays.at(selectedDisplay);
     }
 };
 
+size_t promptForIndex(const wchar_t* itemLabel, size_t count, bool autoSelectSingle)
+{
+    if (autoSelectSingle && count == 1)
+    {
+        std::wcout << L"Only 1 " << itemLabel << L" detected. Selecting [0].\n";
+        return 0;
+    }
+
+    while (true)
+    {
+        std::wcout << L"Select " << itemLabel << L" index (0-"
+                   << (count - 1)
+                   << L", Enter for 0): ";
+
+        std::wstring input;
+        if (!std::getline(std::wcin, input))
+        {
+            return 0;
+        }
+
+        if (input.empty())
+        {
+            return 0;
+        }
+
+        try
+        {
+            size_t parsedChars = 0;
+            unsigned long index = std::stoul(input, &parsedChars);
+
+            if (parsedChars == input.size() && index < count)
+            {
+                return static_cast<size_t>(index);
+            }
+        }
+        catch (...)
+        {
+        }
+
+        std::wcout << L"Invalid selection. Please enter a number between 0 and "
+                   << (count - 1) << L".\n";
+    }
+}
+
 int main()
 {
-    DisplayManager manager;
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    const std::locale consoleLocale(
+        std::locale(".UTF-8"),
+        std::locale::classic(),
+        std::locale::numeric
+    );
+    std::locale::global(consoleLocale);
+    std::wcout.imbue(consoleLocale);
+    std::wcerr.imbue(consoleLocale);
+    std::wcin.imbue(consoleLocale);
 
-    manager.detectDisplays();
-    manager.printDisplays();
-    manager.selectDisplay(0);
+    DisplayManager displayManager;
 
-    const Display& display = manager.getSelectedDisplay();
+    displayManager.detectDisplays();
 
-    std::wcout << L"Selected output:\n";
+    if (!displayManager.hasDisplays())
+    {
+        std::wcerr << L"No displays detected.\n";
+        return 1;
+    }
+
+    displayManager.printDisplays();
+
+    const size_t chosenDisplayIndex = promptForIndex(
+        L"output display",
+        displayManager.getDisplayCount(),
+        true
+    );
+    if (!displayManager.selectDisplay(chosenDisplayIndex))
+    {
+        std::wcerr << L"Failed to select display.\n";
+        return 1;
+    }
+
+    const Display& display = displayManager.getSelectedDisplay();
+
+    std::wcout << L"\nSelected output:\n";
     std::wcout << L"Monitor: "
                << display.name << L"\n";
 
@@ -133,6 +222,43 @@ int main()
                << display.height
                << L"\n";
 
+    std::wcout << L"Position: "
+               << display.x
+               << L", "
+               << display.y
+               << L"\n\n";
+
+    WindowManager windowManager;
+    windowManager.detectWindows();
+
+    if (windowManager.hasWindows())
+    {
+        windowManager.printWindows();
+
+        const size_t chosenWindowIndex = promptForIndex(
+            L"source window",
+            windowManager.getWindowCount(),
+            false
+        );
+        if (!windowManager.selectWindow(chosenWindowIndex))
+        {
+            std::wcerr << L"Failed to select source window.\n";
+            return 1;
+        }
+
+        const WindowInfo& sourceWindow = windowManager.getSelectedWindow();
+
+        std::wcout << L"\nSelected source window:\n";
+        std::wcout << L"Title: " << sourceWindow.title << L"\n";
+        std::wcout << L"Process: " << sourceWindow.processName
+                   << L" (PID: " << sourceWindow.processId << L")\n";
+        std::wcout << L"Handle: " << sourceWindow.handle << L"\n\n";
+    }
+    else
+    {
+        std::wcout << L"No selectable application windows detected.\n\n";
+    }
+
     ProjectorWindow projector;
 
     if (!projector.create(
@@ -141,20 +267,21 @@ int main()
         display.y,
         display.width,
         display.height))
-        {
-            std::wcerr << L"Failed to create projector window.\n";
-            return 1;
-        }
+    {
+        std::wcerr << L"Failed to create projector window.\n";
+        return 1;
+    }
 
-        projector.show();
+    std::wcout << L"Projector window opened. Press Esc or Alt+F4 to close.\n";
+    projector.show();
 
-        MSG message{};
+    MSG message{};
 
-        while (GetMessageW(&message, nullptr, 0, 0) > 0)
-        {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
+    while (GetMessageW(&message, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
 
     return 0;
 }

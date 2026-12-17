@@ -5,6 +5,8 @@
 class ProjectorWindow
 {
 public:
+    ~ProjectorWindow();
+
     bool create(
         const wchar_t* title,
         int x,
@@ -14,6 +16,7 @@ public:
     );
 
     void show();
+    void destroy();
 
 private:
     HWND windowHandle = nullptr;
