@@ -24,6 +24,7 @@ public:
 
     bool hasWindows() const;
     size_t getWindowCount() const;
+    const std::vector<WindowInfo>& getWindows() const;
     bool selectWindow(size_t index);
     const WindowInfo& getSelectedWindow() const;
 

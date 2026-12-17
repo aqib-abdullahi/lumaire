@@ -10,9 +10,16 @@ bool ProjectorWindow::create(
     int x,
     int y,
     int width,
-    int height
+    int height,
+    HWND ownerNotifyTarget,
+    UINT ownerClosedMessage
 )
 {
+    destroy();
+
+    notifyTarget = ownerNotifyTarget;
+    closedMessage = ownerClosedMessage;
+
     const wchar_t CLASS_NAME[] = L"LumaireProjectorWindow";
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
@@ -43,17 +50,32 @@ bool ProjectorWindow::create(
         nullptr,
         nullptr,
         instance,
-        nullptr
+        this
     );
 
-    return windowHandle != nullptr;
+    if (windowHandle == nullptr)
+    {
+        return false;
+    }
+
+    SetWindowPos(
+        windowHandle,
+        nullptr,
+        x,
+        y,
+        width,
+        height,
+        SWP_NOZORDER | SWP_NOACTIVATE
+    );
+
+    return true;
 }
 
 void ProjectorWindow::show()
 {
     if (windowHandle != nullptr)
     {
-        ShowWindow(windowHandle, SW_SHOW);
+        ShowWindow(windowHandle, SW_SHOWNOACTIVATE);
         UpdateWindow(windowHandle);
     }
 }
@@ -62,12 +84,18 @@ void ProjectorWindow::destroy()
 {
     if (windowHandle != nullptr)
     {
-        if (IsWindow(windowHandle))
-        {
-            DestroyWindow(windowHandle);
-        }
+        HWND handleToDestroy = windowHandle;
         windowHandle = nullptr;
+        if (IsWindow(handleToDestroy))
+        {
+            DestroyWindow(handleToDestroy);
+        }
     }
+}
+
+bool ProjectorWindow::isOpen() const
+{
+    return windowHandle != nullptr && IsWindow(windowHandle) != FALSE;
 }
 
 HWND ProjectorWindow::getHandle() const
@@ -82,6 +110,16 @@ LRESULT CALLBACK ProjectorWindow::windowProcedure(
     LPARAM lParam
 )
 {
+    if (message == WM_NCCREATE)
+    {
+        const auto* createStruct = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        auto* self = static_cast<ProjectorWindow*>(createStruct->lpCreateParams);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+
+    auto* self = reinterpret_cast<ProjectorWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+
     switch (message)
     {
         case WM_PAINT:
@@ -105,7 +143,16 @@ LRESULT CALLBACK ProjectorWindow::windowProcedure(
             return 0;
 
         case WM_DESTROY:
-            PostQuitMessage(0);
+            if (self != nullptr)
+            {
+                const HWND target = self->notifyTarget;
+                const UINT msgId = self->closedMessage;
+                self->windowHandle = nullptr;
+                if (target != nullptr && msgId != 0 && IsWindow(target))
+                {
+                    PostMessageW(target, msgId, 0, 0);
+                }
+            }
             return 0;
     }
 

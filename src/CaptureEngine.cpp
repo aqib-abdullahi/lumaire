@@ -10,6 +10,7 @@
 #include <winrt/Windows.Graphics.DirectX.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 
+#include <atomic>
 #include <iostream>
 #include <mutex>
 
@@ -34,6 +35,7 @@ struct CaptureEngine::Impl
     winrt::event_token closedToken{};
 
     mutable std::mutex stateMutex;
+    std::atomic<bool> stopping{ false };
     winrt::com_ptr<ID3D11Texture2D> latestTexture;
     uint64_t frameCount = 0;
     int width = 0;
@@ -111,6 +113,7 @@ bool CaptureEngine::start(HWND targetWindow)
 
     try
     {
+        impl->stopping.store(false);
         impl->targetWindow = targetWindow;
         impl->lastSize = impl->captureItem.Size();
 
@@ -361,53 +364,67 @@ void CaptureEngine::Impl::onFrameArrived(
     const winrt_capture::Direct3D11CaptureFramePool& sender,
     const winrt::Windows::Foundation::IInspectable&)
 {
-    auto frame = sender.TryGetNextFrame();
-    if (frame == nullptr)
+    if (stopping.load())
     {
         return;
     }
 
-    const auto contentSize = frame.ContentSize();
-    bool needsReset = false;
-    if (contentSize.Width > 0 && contentSize.Height > 0 &&
-        (contentSize.Width != lastSize.Width || contentSize.Height != lastSize.Height))
+    try
     {
-        lastSize = contentSize;
-        needsReset = true;
-    }
-
-    if (auto surfaceAccess = frame.Surface().try_as<Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>())
-    {
-        winrt::com_ptr<ID3D11Texture2D> surfaceTexture;
-        if (SUCCEEDED(surfaceAccess->GetInterface(IID_PPV_ARGS(surfaceTexture.put()))) &&
-            surfaceTexture != nullptr)
+        auto frame = sender.TryGetNextFrame();
+        if (frame == nullptr)
         {
-            D3D11_TEXTURE2D_DESC sourceDesc{};
-            surfaceTexture->GetDesc(&sourceDesc);
+            return;
+        }
 
-            std::lock_guard<std::mutex> lock(stateMutex);
-            ensureLatestTexture(sourceDesc);
-            if (latestTexture != nullptr)
+        const auto contentSize = frame.ContentSize();
+        bool needsReset = false;
+        if (contentSize.Width > 0 && contentSize.Height > 0 &&
+            (contentSize.Width != lastSize.Width || contentSize.Height != lastSize.Height))
+        {
+            lastSize = contentSize;
+            needsReset = true;
+        }
+
+        if (auto surfaceAccess = frame.Surface().try_as<Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>())
+        {
+            winrt::com_ptr<ID3D11Texture2D> surfaceTexture;
+            if (SUCCEEDED(surfaceAccess->GetInterface(IID_PPV_ARGS(surfaceTexture.put()))) &&
+                surfaceTexture != nullptr)
             {
-                d3dContext->CopyResource(latestTexture.get(), surfaceTexture.get());
-            }
+                D3D11_TEXTURE2D_DESC sourceDesc{};
+                surfaceTexture->GetDesc(&sourceDesc);
 
-            ++frameCount;
-            width = contentSize.Width;
-            height = contentSize.Height;
+                std::lock_guard<std::mutex> lock(stateMutex);
+                if (!stopping.load())
+                {
+                    ensureLatestTexture(sourceDesc);
+                    if (latestTexture != nullptr)
+                    {
+                        d3dContext->CopyResource(latestTexture.get(), surfaceTexture.get());
+                    }
+
+                    ++frameCount;
+                    width = contentSize.Width;
+                    height = contentSize.Height;
+                }
+            }
+        }
+
+        frame.Close();
+
+        if (needsReset && !stopping.load())
+        {
+            sender.Recreate(
+                winrtDevice,
+                winrt_dx::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                2,
+                lastSize
+            );
         }
     }
-
-    frame.Close();
-
-    if (needsReset)
+    catch (const winrt::hresult_error&)
     {
-        sender.Recreate(
-            winrtDevice,
-            winrt_dx::DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            2,
-            lastSize
-        );
     }
 }
 
@@ -422,27 +439,39 @@ void CaptureEngine::Impl::onItemClosed(
 
 void CaptureEngine::Impl::cleanup()
 {
-    if (framePool != nullptr && frameArrivedToken)
+    stopping.store(true);
+
+    try
     {
-        framePool.FrameArrived(frameArrivedToken);
+        if (framePool != nullptr && frameArrivedToken)
+        {
+            framePool.FrameArrived(frameArrivedToken);
+            frameArrivedToken = {};
+        }
+
+        if (captureItem != nullptr && closedToken)
+        {
+            captureItem.Closed(closedToken);
+            closedToken = {};
+        }
+
+        if (session != nullptr)
+        {
+            session.Close();
+            session = nullptr;
+        }
+
+        if (framePool != nullptr)
+        {
+            framePool.Close();
+            framePool = nullptr;
+        }
+    }
+    catch (const winrt::hresult_error&)
+    {
         frameArrivedToken = {};
-    }
-
-    if (captureItem != nullptr && closedToken)
-    {
-        captureItem.Closed(closedToken);
         closedToken = {};
-    }
-
-    if (session != nullptr)
-    {
-        session.Close();
         session = nullptr;
-    }
-
-    if (framePool != nullptr)
-    {
-        framePool.Close();
         framePool = nullptr;
     }
 

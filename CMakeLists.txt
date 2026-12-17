@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED 17)
 
 add_executable(lumaire
     src/main.cpp
+    src/ControlPanel.cpp
+    src/DisplayManager.cpp
     src/ProjectorWindow.cpp
     src/WindowManager.cpp
     src/CaptureEngine.cpp

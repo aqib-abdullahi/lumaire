@@ -44,6 +44,11 @@ size_t WindowManager::getWindowCount() const
     return windows.size();
 }
 
+const std::vector<WindowInfo>& WindowManager::getWindows() const
+{
+    return windows;
+}
+
 bool WindowManager::selectWindow(size_t index)
 {
     if (index < windows.size())
@@ -97,6 +102,13 @@ bool WindowManager::isRelevantAppWindow(HWND window)
     }
 
     if (window == GetConsoleWindow())
+    {
+        return false;
+    }
+
+    DWORD windowProcessId = 0;
+    GetWindowThreadProcessId(window, &windowProcessId);
+    if (windowProcessId == GetCurrentProcessId())
     {
         return false;
     }

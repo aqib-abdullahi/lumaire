@@ -12,15 +12,20 @@ public:
         int x,
         int y,
         int width,
-        int height
+        int height,
+        HWND notifyTarget = nullptr,
+        UINT closedMessage = 0
     );
 
     void show();
     void destroy();
+    bool isOpen() const;
     HWND getHandle() const;
 
 private:
     HWND windowHandle = nullptr;
+    HWND notifyTarget = nullptr;
+    UINT closedMessage = 0;
 
     static LRESULT CALLBACK windowProcedure(
         HWND window,

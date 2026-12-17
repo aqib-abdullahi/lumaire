@@ -7,6 +7,13 @@
 
 class CaptureEngine;
 
+enum class PrivacyMode
+{
+    Blackout = 0,
+    Darkened = 1,
+    BlurredBackdrop = 2
+};
+
 class Renderer
 {
 public:
@@ -22,6 +29,14 @@ public:
         int outputWidth,
         int outputHeight
     );
+
+    void setPrivacyMode(PrivacyMode mode);
+    PrivacyMode getPrivacyMode() const;
+
+    void setPrivacyBlanked(bool blanked);
+    bool isPrivacyBlanked() const;
+
+    void setBackgroundDim(float dimLevel);
 
     void renderFrame(const CaptureEngine& captureEngine);
     void shutdown();
