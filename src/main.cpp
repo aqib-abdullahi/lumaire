@@ -3,8 +3,10 @@
 #include <string>
 #include <vector>
 
+#include "CaptureEngine.h"
 #include "ProjectorWindow.h"
 #include "WindowManager.h"
+#include <objbase.h>
 #include <windows.h>
 
 struct Display
@@ -149,10 +151,13 @@ size_t promptForIndex(const wchar_t* itemLabel, size_t count, bool autoSelectSin
             return 0;
         }
 
-        if (input.empty())
+        const size_t first = input.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos)
         {
             return 0;
         }
+        const size_t last = input.find_last_not_of(L" \t\r\n");
+        input = input.substr(first, last - first + 1);
 
         try
         {
@@ -173,8 +178,28 @@ size_t promptForIndex(const wchar_t* itemLabel, size_t count, bool autoSelectSin
     }
 }
 
+struct ComApartmentGuard
+{
+    HRESULT result = E_FAIL;
+
+    ComApartmentGuard()
+    {
+        result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    }
+
+    ~ComApartmentGuard()
+    {
+        if (SUCCEEDED(result))
+        {
+            CoUninitialize();
+        }
+    }
+};
+
 int main()
 {
+    ComApartmentGuard comGuard;
+
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
     const std::locale consoleLocale(
@@ -182,10 +207,8 @@ int main()
         std::locale::classic(),
         std::locale::numeric
     );
-    std::locale::global(consoleLocale);
     std::wcout.imbue(consoleLocale);
     std::wcerr.imbue(consoleLocale);
-    std::wcin.imbue(consoleLocale);
 
     DisplayManager displayManager;
 
@@ -231,6 +254,9 @@ int main()
     WindowManager windowManager;
     windowManager.detectWindows();
 
+    CaptureEngine captureEngine;
+    bool captureActive = false;
+
     if (windowManager.hasWindows())
     {
         windowManager.printWindows();
@@ -253,6 +279,16 @@ int main()
         std::wcout << L"Process: " << sourceWindow.processName
                    << L" (PID: " << sourceWindow.processId << L")\n";
         std::wcout << L"Handle: " << sourceWindow.handle << L"\n\n";
+
+        if (captureEngine.start(sourceWindow.handle))
+        {
+            captureActive = true;
+            std::wcout << L"Window capture started.\n\n";
+        }
+        else
+        {
+            std::wcerr << L"Warning: Could not start capture for selected window.\n\n";
+        }
     }
     else
     {
@@ -275,12 +311,67 @@ int main()
     std::wcout << L"Projector window opened. Press Esc or Alt+F4 to close.\n";
     projector.show();
 
+    const UINT_PTR statusTimerId = captureActive ? SetTimer(nullptr, 0, 250, nullptr) : 0;
+    bool loggedFirstFrame = false;
+    bool loggedClosed = false;
+    bool lastMinimized = false;
+    int lastWidth = 0;
+    int lastHeight = 0;
+
     MSG message{};
 
     while (GetMessageW(&message, nullptr, 0, 0) > 0)
     {
+        if (message.hwnd == nullptr && message.message == WM_TIMER && message.wParam == statusTimerId)
+        {
+            const CaptureStats stats = captureEngine.getStats();
+
+            if (stats.frameCount > 0 && !loggedFirstFrame)
+            {
+                std::wcout << L"Receiving captured frames ("
+                           << stats.width << L" x " << stats.height << L").\n";
+                loggedFirstFrame = true;
+                lastWidth = stats.width;
+                lastHeight = stats.height;
+            }
+            else if (loggedFirstFrame && (stats.width != lastWidth || stats.height != lastHeight))
+            {
+                std::wcout << L"Source window resized: "
+                           << stats.width << L" x " << stats.height << L"\n";
+                lastWidth = stats.width;
+                lastHeight = stats.height;
+            }
+
+            if (stats.targetMinimized != lastMinimized)
+            {
+                std::wcout << (stats.targetMinimized
+                    ? L"Source window minimized (capture paused).\n"
+                    : L"Source window restored.\n");
+                lastMinimized = stats.targetMinimized;
+            }
+
+            if (stats.targetClosed && !loggedClosed)
+            {
+                std::wcout << L"Source window was closed.\n";
+                loggedClosed = true;
+            }
+        }
+
         TranslateMessage(&message);
         DispatchMessageW(&message);
+    }
+
+    if (statusTimerId != 0)
+    {
+        KillTimer(nullptr, statusTimerId);
+    }
+
+    if (captureActive)
+    {
+        const CaptureStats finalStats = captureEngine.getStats();
+        captureEngine.stop();
+        std::wcout << L"Capture stopped. Total frames captured: "
+                   << finalStats.frameCount << L"\n";
     }
 
     return 0;

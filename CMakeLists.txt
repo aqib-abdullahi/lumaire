@@ -9,6 +9,7 @@ add_executable(lumaire
     src/main.cpp
     src/ProjectorWindow.cpp
     src/WindowManager.cpp
+    src/CaptureEngine.cpp
 )
 
 target_include_directories(lumaire PRIVATE
@@ -17,9 +18,13 @@ target_include_directories(lumaire PRIVATE
 
 target_link_libraries(lumaire PRIVATE
     dwmapi
+    d3d11
+    dxgi
+    windowsapp
 )
 
 target_compile_definitions(lumaire PRIVATE
     UNICODE
     _UNICODE
+    NOMINMAX
 )
