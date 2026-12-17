@@ -70,6 +70,11 @@ void ProjectorWindow::destroy()
     }
 }
 
+HWND ProjectorWindow::getHandle() const
+{
+    return windowHandle;
+}
+
 LRESULT CALLBACK ProjectorWindow::windowProcedure(
     HWND window,
     UINT message,

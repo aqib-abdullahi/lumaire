@@ -197,6 +197,52 @@ ID3D11Device* CaptureEngine::getDevice() const
     return impl->d3dDevice.get();
 }
 
+bool CaptureEngine::getLatestTextureDesc(D3D11_TEXTURE2D_DESC& outDesc) const
+{
+    std::lock_guard<std::mutex> lock(impl->stateMutex);
+    if (impl->latestTexture == nullptr)
+    {
+        return false;
+    }
+
+    impl->latestTexture->GetDesc(&outDesc);
+    return true;
+}
+
+bool CaptureEngine::copyLatestFrame(
+    ID3D11Texture2D* destination,
+    int& outContentWidth,
+    int& outContentHeight) const
+{
+    if (destination == nullptr)
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(impl->stateMutex);
+    if (impl->latestTexture == nullptr || impl->d3dContext == nullptr)
+    {
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC srcDesc{};
+    D3D11_TEXTURE2D_DESC dstDesc{};
+    impl->latestTexture->GetDesc(&srcDesc);
+    destination->GetDesc(&dstDesc);
+
+    if (srcDesc.Width != dstDesc.Width ||
+        srcDesc.Height != dstDesc.Height ||
+        srcDesc.Format != dstDesc.Format)
+    {
+        return false;
+    }
+
+    impl->d3dContext->CopyResource(destination, impl->latestTexture.get());
+    outContentWidth = impl->width;
+    outContentHeight = impl->height;
+    return true;
+}
+
 bool CaptureEngine::Impl::createD3D11Device()
 {
     const D3D_DRIVER_TYPE driverTypes[] = {

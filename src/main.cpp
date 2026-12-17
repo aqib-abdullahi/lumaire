@@ -5,6 +5,7 @@
 
 #include "CaptureEngine.h"
 #include "ProjectorWindow.h"
+#include "Renderer.h"
 #include "WindowManager.h"
 #include <objbase.h>
 #include <windows.h>
@@ -311,6 +312,27 @@ int main()
     std::wcout << L"Projector window opened. Press Esc or Alt+F4 to close.\n";
     projector.show();
 
+    Renderer renderer;
+    bool rendererReady = false;
+    if (captureActive)
+    {
+        rendererReady = renderer.initialize(
+            captureEngine.getDevice(),
+            projector.getHandle(),
+            display.width,
+            display.height
+        );
+
+        if (rendererReady)
+        {
+            std::wcout << L"Direct3D projection renderer initialized.\n";
+        }
+        else
+        {
+            std::wcerr << L"Warning: Could not initialize Direct3D renderer.\n";
+        }
+    }
+
     const UINT_PTR statusTimerId = captureActive ? SetTimer(nullptr, 0, 250, nullptr) : 0;
     bool loggedFirstFrame = false;
     bool loggedClosed = false;
@@ -318,11 +340,9 @@ int main()
     int lastWidth = 0;
     int lastHeight = 0;
 
-    MSG message{};
-
-    while (GetMessageW(&message, nullptr, 0, 0) > 0)
+    auto handleTimerMessage = [&](const MSG& msg)
     {
-        if (message.hwnd == nullptr && message.message == WM_TIMER && message.wParam == statusTimerId)
+        if (msg.hwnd == nullptr && msg.message == WM_TIMER && msg.wParam == statusTimerId)
         {
             const CaptureStats stats = captureEngine.getStats();
 
@@ -345,7 +365,7 @@ int main()
             if (stats.targetMinimized != lastMinimized)
             {
                 std::wcout << (stats.targetMinimized
-                    ? L"Source window minimized (capture paused).\n"
+                    ? L"Source window minimized (projection blacked out).\n"
                     : L"Source window restored.\n");
                 lastMinimized = stats.targetMinimized;
             }
@@ -356,15 +376,50 @@ int main()
                 loggedClosed = true;
             }
         }
+    };
 
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+    MSG message{};
+
+    if (rendererReady)
+    {
+        bool running = true;
+        while (running)
+        {
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+            {
+                if (message.message == WM_QUIT)
+                {
+                    running = false;
+                    break;
+                }
+
+                handleTimerMessage(message);
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+
+            if (running)
+            {
+                renderer.renderFrame(captureEngine);
+            }
+        }
+    }
+    else
+    {
+        while (GetMessageW(&message, nullptr, 0, 0) > 0)
+        {
+            handleTimerMessage(message);
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
 
     if (statusTimerId != 0)
     {
         KillTimer(nullptr, statusTimerId);
     }
+
+    renderer.shutdown();
 
     if (captureActive)
     {

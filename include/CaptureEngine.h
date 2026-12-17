@@ -32,6 +32,12 @@ public:
 
     CaptureStats getStats() const;
     ID3D11Device* getDevice() const;
+    bool getLatestTextureDesc(D3D11_TEXTURE2D_DESC& outDesc) const;
+    bool copyLatestFrame(
+        ID3D11Texture2D* destination,
+        int& outContentWidth,
+        int& outContentHeight
+    ) const;
 
 private:
     struct Impl;

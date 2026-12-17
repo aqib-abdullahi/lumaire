@@ -17,6 +17,7 @@ public:
 
     void show();
     void destroy();
+    HWND getHandle() const;
 
 private:
     HWND windowHandle = nullptr;
